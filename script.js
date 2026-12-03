@@ -82,6 +82,15 @@ const siteData = {
   ],
   game: {
     title: "先生と対決ゲーム",
+    // BGM（プログラムで鳴らすオリジナル曲）。tempo は1分あたりの拍数。先生に負けているとテンポが上がる
+    bgm: { enabled: true, tempo: 132, volume: 0.12 },
+    // ゲーム画面の下に文字で流す校歌。歌詞の全文をのせるには学校の許可が必要なので、今は出だしだけ
+    schoolSong: {
+      enabled: true,
+      credit: "♪ 高津高等学校 校歌（作詞：札場礼一　作曲：村井恒雄）",
+      lines: ["多摩の横山南して…"],
+      note: "歌詞の全文は高津高校の公式サイトへ"
+    },
     body: "溝の口駅から高津高校まで、先生と競走！アイテムを取ると加速、じゃまものに当たると減速。先生より先にゴールすると、テストの点数がよくなる！？",
     // ライバル。pace が大きいほど速い（1 で、何もしない主人公と同じ速さ）
     rival: {
@@ -317,6 +326,15 @@ function initGame() {
   const bestKey = "high-school-visit-route-best-score-v2";
   const config = siteData.game;
   const course = buildCourse(config.segments);
+  const music = createMusic(config.bgm || { enabled: false });
+  const soundButton = document.querySelector("[data-sound]");
+  if (soundButton) {
+    soundButton.hidden = !(config.bgm && config.bgm.enabled);
+    soundButton.addEventListener("click", () => {
+      soundButton.textContent = music.toggleMute() ? "🔇 音なし" : "🔊 音あり";
+      canvas.focus({ preventScroll: true });
+    });
+  }
 
   const state = {
     phase: "ready",
@@ -388,6 +406,7 @@ function initGame() {
     resetState();
     state.phase = "route";
     state.banner = { text: `${course.segments[0].name}からスタート！`, steps: 90 };
+    music.start();
     startButton.textContent = "リスタート";
     jumpButton.hidden = false;
     updateScoreboard();
@@ -490,6 +509,9 @@ function initGame() {
     if (state.dash > 0) state.dash -= 1;
     state.speed += (segment.speed * factor - state.speed) * 0.06;
     state.distance += state.speed;
+
+    // 先生に負けているとBGMが速くなる。無敵のあいだはもっと速い
+    music.setSpeed(state.fever > 0 ? 1.3 : state.rivalDistance > state.distance ? 1.15 : 1);
 
     // ライバル（先生）は自分のペースで走りつづける
     if (config.rival && state.rivalFinishStep === null) {
@@ -715,6 +737,7 @@ function initGame() {
   }
 
   function finishRun() {
+    music.stop();
     state.fever = 0;
     state.banner = null;
     state.lockUntil = state.step + 45;
@@ -722,6 +745,7 @@ function initGame() {
 
   function gameOver() {
     finishRun();
+    music.jingle(false);
     state.phase = "over";
     jumpButton.hidden = true;
     saveBest();
@@ -737,6 +761,7 @@ function initGame() {
         ? (course.finish - state.rivalDistance) / rivalSpeed / 60
         : (state.step - state.rivalFinishStep) / 60;
       state.race = { won, seconds };
+      music.jingle(won);
       if (won) addScore(config.rival.bonus || 0);
     }
     if (config.cafeteria.enabled) {
@@ -801,6 +826,89 @@ function initGame() {
   }
 }
 
+// ---------- BGM（Web Audio でその場で音を作る。音源ファイルは使わない） ----------
+function createMusic(settings) {
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  // メロディーとベース。数字は「ラ(A4)=0」から半音いくつ分か。null は休み
+  const melody = [
+    3, null, 7, 10, 12, null, 10, 7, 8, null, 12, 15, 14, null, 10, null,
+    3, null, 7, 10, 12, null, 15, 12, 10, 8, 7, 5, 3, null, null, null,
+    8, null, 12, 15, 17, null, 15, 12, 10, null, 14, 17, 15, null, 14, null,
+    12, 10, 7, 10, 12, null, 15, null, 14, 12, 10, 14, 15, null, null, null
+  ];
+  const bass = [-21, -21, -16, -16, -14, -14, -21, -21, -16, -16, -14, -14, -21, -19, -17, -14];
+  let context = null;
+  let master = null;
+  let timer = null;
+  let nextTime = 0;
+  let position = 0;
+  let speed = 1;
+  let muted = false;
+
+  function tone(type, semitone, time, length, level) {
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.type = type;
+    oscillator.frequency.value = 440 * Math.pow(2, semitone / 12);
+    gain.gain.setValueAtTime(level, time);
+    gain.gain.exponentialRampToValueAtTime(0.001, time + length);
+    oscillator.connect(gain).connect(master);
+    oscillator.start(time);
+    oscillator.stop(time + length + 0.02);
+  }
+
+  function schedule() {
+    const sixteenth = 60 / (settings.tempo * speed) / 4;
+    while (nextTime < context.currentTime + 0.12) {
+      const note = melody[position % melody.length];
+      if (note !== null) tone("square", note, nextTime, sixteenth * 1.8, 0.5);
+      if (position % 4 === 0) tone("triangle", bass[Math.floor(position / 4) % bass.length], nextTime, sixteenth * 3.6, 0.9);
+      if (position % 2 === 1) tone("square", 48, nextTime, 0.02, 0.08);
+      nextTime += sixteenth;
+      position += 1;
+    }
+  }
+
+  return {
+    get muted() {
+      return muted;
+    },
+    start() {
+      if (!settings.enabled || !AudioContextClass) return;
+      if (!context) {
+        context = new AudioContextClass();
+        master = context.createGain();
+        master.connect(context.destination);
+      }
+      context.resume();
+      master.gain.value = muted ? 0 : settings.volume;
+      position = 0;
+      speed = 1;
+      nextTime = context.currentTime + 0.05;
+      clearInterval(timer);
+      timer = setInterval(schedule, 25);
+    },
+    stop() {
+      clearInterval(timer);
+      timer = null;
+    },
+    setSpeed(value) {
+      speed = value;
+    },
+    toggleMute() {
+      muted = !muted;
+      if (master) master.gain.value = muted ? 0 : settings.volume;
+      return muted;
+    },
+    // 勝ち・負けのときの短い音
+    jingle(won) {
+      if (!context || muted || !settings.enabled) return;
+      const notes = won ? [3, 7, 10, 15] : [3, 2, 0, -2];
+      notes.forEach((note, index) => tone("square", note, context.currentTime + index * 0.14, 0.3, 0.5));
+    }
+  };
+}
+
 function buildCourse(segments) {
   let start = 0;
   const list = segments && segments.length ? segments : [{ name: "通学路", seconds: 30, speed: 6, obstacles: [] }];
@@ -837,6 +945,7 @@ function drawGame(ctx, canvas, state, config) {
     state.obstacles.forEach((obstacle) => drawObstacle(ctx, obstacle));
     if (config.rival && state.phase !== "ready") drawRival(ctx, canvas, state, config);
     drawPlayer(ctx, state, config);
+    if (config.schoolSong && config.schoolSong.enabled && state.phase === "route") drawSongTicker(ctx, canvas, state, config.schoolSong);
     drawHud(ctx, canvas, state, config);
   }
 
@@ -1108,6 +1217,19 @@ function drawPlayer(ctx, state, config) {
     ctx.fill();
     label(ctx, config.player.label, x + width / 2, y - 16, `900 12px ${GAME_FONT}`, "#fff", "center");
   }
+}
+
+// 校歌を、画面の下に右から左へ文字で流す
+function drawSongTicker(ctx, canvas, state, song) {
+  const text = [song.credit, ...song.lines, song.note].filter(Boolean).join("　　");
+  const font = `900 15px ${GAME_FONT}`;
+  ctx.font = font;
+  const textWidth = ctx.measureText(text).width;
+  const bandY = canvas.height - 30;
+  ctx.fillStyle = "rgba(20, 26, 43, 0.78)";
+  ctx.fillRect(0, bandY, canvas.width, 30);
+  const x = canvas.width - ((state.step * 1.6) % (textWidth + canvas.width));
+  label(ctx, text, x, bandY + 16, font, "#fff", "left");
 }
 
 // ライバル（先生）。画面の外にいるときは、どれだけ離れているかを出す
