@@ -81,8 +81,21 @@ const siteData = {
     }
   ],
   game: {
-    title: "溝の口ルートダッシュ",
-    body: "溝の口駅から高津高校まで、3つの区間を走りぬけるミニゲーム。「3つの力」と「積木」を集めて、じゃまものをかわそう。",
+    title: "先生と対決ゲーム",
+    body: "溝の口駅から高津高校まで、先生と競走！アイテムを取ると加速、じゃまものに当たると減速。先生より先にゴールすると、テストの点数がよくなる！？",
+    // ライバル。pace が大きいほど速い（1 で、何もしない主人公と同じ速さ）
+    rival: {
+      label: "先生",
+      emoji: "👨‍🏫",
+      pace: 1.12,
+      winTitle: "先生に勝った！",
+      winReward: "テストの点数が20点アップ！",
+      loseTitle: "先生の勝ち…",
+      loseMessage: "次のテストは自力でがんばろう",
+      bonus: 500
+    },
+    // 速さの変化：アイテムを取ったとき / 無敵のあいだ / じゃまものに当たったとき
+    boost: { item: 1.18, invincible: 1.3, hit: 0.5 },
     // 主人公。emoji に "🐱" などを入れると、その絵文字が走ります（空なら AI ロボット）
     player: { label: "AI", emoji: "" },
     startLabel: "溝の口駅",
@@ -92,9 +105,11 @@ const siteData = {
     rareItem: { label: "限定オムライス", points: 100 },
     // 取るとライフが回復するアイテム。区間ごとに順番に1つ出る。
     // heal は回復するライフの数。emoji を空にすると、お守りの絵になる
+    // at は区間のどこで出るか（0 が区間のはじめ、1 がおわり。書かなければ 0.5）
     powerUps: [
+      // icon: "karaagedon" にすると、からあげがのった丼の絵になる
+      { label: "からあげ丼", emoji: "", icon: "karaagedon", heal: 1, at: 0.1 },
       { label: "お守り", emoji: "", heal: 1 },
-      { label: "からあげ丼", emoji: "🍚", heal: 1 },
       { label: "しょうゆラーメン", emoji: "🍜", heal: 2 }
     ],
     // 取るとしばらく無敵になるアイテム（じゃまものをはね飛ばす＆アイテムの得点2倍）。区間ごとに1つ出る
@@ -262,6 +277,7 @@ function renderCards() {
 function renderGameRules() {
   const game = siteData.game;
   const rules = [
+    ...(game.rival ? [`${game.rival.label}より先にゴールしたら勝ち`, "アイテムで加速・当たると減速"] : []),
     `ライフ ${game.lives}`,
     game.maxJumps > 1 ? `空中で${game.maxJumps}段ジャンプ` : "ジャンプ",
     `${game.fever.combo}コンボで${game.fever.label.replace(/！$/, "")}`,
@@ -347,6 +363,11 @@ function initGame() {
       powerUpSpawned: new Set(),
       invincibleSpawned: new Set(),
       feverTotal: 1,
+      rivalDistance: 0,
+      rivalFinishStep: null,
+      race: null,
+      dash: 0,
+      slow: 0,
       stats: { items: 0, rare: 0, knocked: 0 },
       cafeteria: {
         transition: 0,
@@ -460,8 +481,26 @@ function initGame() {
   function updateRoute() {
     state.step += 1;
     const segment = course.segments[state.segmentIndex];
-    state.speed += (segment.speed - state.speed) * 0.02;
+    const boost = config.boost || {};
+    let factor = 1;
+    if (state.slow > 0) factor = boost.hit ?? 1;
+    else if (state.fever > 0) factor = boost.invincible ?? 1;
+    else if (state.dash > 0) factor = boost.item ?? 1;
+    if (state.slow > 0) state.slow -= 1;
+    if (state.dash > 0) state.dash -= 1;
+    state.speed += (segment.speed * factor - state.speed) * 0.06;
     state.distance += state.speed;
+
+    // ライバル（先生）は自分のペースで走りつづける
+    if (config.rival && state.rivalFinishStep === null) {
+      const rivalSegment = course.segments.find((s) => state.rivalDistance < s.end) || segment;
+      state.rivalDistance += rivalSegment.speed * config.rival.pace;
+      if (state.rivalDistance >= course.finish) {
+        state.rivalDistance = course.finish;
+        state.rivalFinishStep = state.step;
+        state.banner = { text: `${config.rival.label}がゴール！`, steps: 90 };
+      }
+    }
     addScore(state.speed / 40);
 
     if (state.distance >= course.finish) {
@@ -579,14 +618,15 @@ function initGame() {
       });
     }
 
-    if (segmentProgress > 0.5 && !state.powerUpSpawned.has(state.segmentIndex)) {
+    const nextPowerUp = pick(config.powerUps, state.segmentIndex);
+    if (segmentProgress > (nextPowerUp.at ?? 0.5) && !state.powerUpSpawned.has(state.segmentIndex)) {
       state.powerUpSpawned.add(state.segmentIndex);
       state.items.push({
         x: canvas.width + 30,
         y: GROUND - 150,
         radius: 18,
         type: "power",
-        ...pick(config.powerUps, state.segmentIndex),
+        ...nextPowerUp,
         taken: false,
         missed: false
       });
@@ -616,6 +656,7 @@ function initGame() {
       }
       return;
     }
+    state.dash = 30;
     const points = (item.type === "rare" ? config.rareItem.points : 20) * multiplier;
     addScore(points);
     if (item.type === "rare") state.stats.rare += 1;
@@ -644,6 +685,7 @@ function initGame() {
     state.lives -= 1;
     state.combo = 0;
     state.invulnerable = 72;
+    state.slow = 50;
     popup(state.player, "いたっ！");
     if (state.lives <= 0) gameOver();
   }
@@ -688,6 +730,15 @@ function initGame() {
   function arrive() {
     finishRun();
     addScore(200 + state.lives * 100);
+    if (config.rival) {
+      const won = state.rivalFinishStep === null;
+      const rivalSpeed = course.segments[course.segments.length - 1].speed * config.rival.pace;
+      const seconds = won
+        ? (course.finish - state.rivalDistance) / rivalSpeed / 60
+        : (state.step - state.rivalFinishStep) / 60;
+      state.race = { won, seconds };
+      if (won) addScore(config.rival.bonus || 0);
+    }
     if (config.cafeteria.enabled) {
       const cafe = state.cafeteria;
       state.phase = "cafeteria";
@@ -784,6 +835,7 @@ function drawGame(ctx, canvas, state, config) {
     drawRoad(ctx, canvas, state);
     state.items.forEach((item) => drawItem(ctx, item, state.step));
     state.obstacles.forEach((obstacle) => drawObstacle(ctx, obstacle));
+    if (config.rival && state.phase !== "ready") drawRival(ctx, canvas, state, config);
     drawPlayer(ctx, state, config);
     drawHud(ctx, canvas, state, config);
   }
@@ -797,7 +849,11 @@ function drawGame(ctx, canvas, state, config) {
   if (state.banner) drawBanner(ctx, canvas, state.banner.text, state.fever > 0);
 
   if (state.phase === "ready") drawReady(ctx, canvas, config);
-  if (state.phase === "over") drawPanel(ctx, canvas, "GAME OVER", [`スコア ${Math.floor(state.score)}`, "タップでもう一度"]);
+  if (state.phase === "over") drawPanel(ctx, canvas, "GAME OVER", [
+    ...(config.rival ? [config.rival.loseTitle] : []),
+    `スコア ${Math.floor(state.score)}`,
+    "タップでもう一度"
+  ]);
   if (state.phase === "results") drawResults(ctx, canvas, state, config);
 }
 
@@ -882,6 +938,11 @@ function drawRoad(ctx, canvas, state) {
 function drawItem(ctx, item, step) {
   const bob = Math.sin(step / 10 + item.x / 50) * 3;
   const y = item.y + bob;
+  if (item.icon === "karaagedon") {
+    drawKaraageDon(ctx, item.x, y);
+    label(ctx, item.label, item.x, y - 40, `900 15px ${GAME_FONT}`, "#141a2b", "center");
+    return;
+  }
   if ((item.type === "power" || item.type === "invincible") && item.emoji) {
     label(ctx, item.emoji, item.x, y + 2, `28px ${GAME_FONT}`, "#141a2b", "center");
   } else if (item.type === "power") {
@@ -911,6 +972,52 @@ function drawItem(ctx, item, step) {
     label(ctx, "+", item.x, y + 1, `900 14px ${GAME_FONT}`, "#141a2b", "center");
   }
   label(ctx, item.label, item.x, y - item.radius - 10, `900 13px ${GAME_FONT}`, "#141a2b", "center");
+}
+
+// からあげ丼：赤いどんぶり、白いごはん、きつね色のからあげ、ねぎ、湯気
+function drawKaraageDon(ctx, x, y) {
+  // 湯気
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.9)";
+  ctx.lineWidth = 2.5;
+  ctx.lineCap = "round";
+  [-10, 2, 14].forEach((dx) => {
+    ctx.beginPath();
+    ctx.moveTo(x + dx, y - 22);
+    ctx.quadraticCurveTo(x + dx + 5, y - 27, x + dx, y - 32);
+    ctx.stroke();
+  });
+  // ごはん
+  ctx.fillStyle = "#fffdf5";
+  ctx.beginPath();
+  ctx.ellipse(x, y - 2, 25, 12, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // からあげ
+  [[-13, -9, 9], [1, -13, 10], [14, -8, 9], [-4, -4, 8], [9, -2, 7]].forEach(([dx, dy, r]) => {
+    ctx.fillStyle = "#c8782a";
+    ctx.beginPath();
+    ctx.arc(x + dx, y + dy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#e9a94e";
+    ctx.beginPath();
+    ctx.arc(x + dx - 2, y + dy - 2, r * 0.45, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  // ねぎ
+  ctx.fillStyle = "#3fa45b";
+  [[-8, -15], [6, -5], [16, -14]].forEach(([dx, dy]) => ctx.fillRect(x + dx, y + dy, 4, 3));
+  // どんぶり
+  ctx.fillStyle = "#c62f3b";
+  ctx.beginPath();
+  ctx.moveTo(x - 28, y);
+  ctx.lineTo(x + 28, y);
+  ctx.quadraticCurveTo(x + 24, y + 22, x + 10, y + 24);
+  ctx.lineTo(x - 10, y + 24);
+  ctx.quadraticCurveTo(x - 24, y + 22, x - 28, y);
+  ctx.fill();
+  ctx.fillStyle = "#f7c600";
+  ctx.fillRect(x - 24, y + 5, 48, 3);
+  ctx.fillStyle = "#8f1f29";
+  ctx.fillRect(x - 10, y + 24, 20, 4);
 }
 
 function drawObstacle(ctx, obstacle) {
@@ -1003,6 +1110,39 @@ function drawPlayer(ctx, state, config) {
   }
 }
 
+// ライバル（先生）。画面の外にいるときは、どれだけ離れているかを出す
+function drawRival(ctx, canvas, state, config) {
+  const rival = config.rival;
+  const gap = state.rivalDistance - state.distance;
+  const x = state.player.x + gap;
+  const meters = Math.round(Math.abs(gap) / 40);
+  if (x < -40 || x > canvas.width + 40) {
+    const ahead = gap > 0;
+    const text = ahead ? `${rival.label} ${meters}m先 ▶` : `◀ ${rival.label} ${meters}m後ろ`;
+    ctx.font = `900 14px ${GAME_FONT}`;
+    const w = ctx.measureText(text).width + 24;
+    const bx = ahead ? canvas.width - w - 12 : 12;
+    ctx.fillStyle = ahead ? "#e5484d" : "#2f86c8";
+    roundRect(ctx, bx, GROUND - 120, w, 28, 14);
+    ctx.fill();
+    label(ctx, text, bx + w / 2, GROUND - 105, `900 14px ${GAME_FONT}`, "#fff", "center");
+    return;
+  }
+  const bob = REDUCED_MOTION ? 0 : Math.abs(Math.sin(state.step / 5)) * 6;
+  const cx = x + 27;
+  ctx.fillStyle = "rgba(20, 26, 43, 0.16)";
+  ctx.beginPath();
+  ctx.ellipse(cx, GROUND + 4, 24, 6, 0, 0, Math.PI * 2);
+  ctx.fill();
+  label(ctx, rival.emoji, cx, GROUND - 28 - bob, `48px ${GAME_FONT}`, "#141a2b", "center");
+  ctx.font = `900 12px ${GAME_FONT}`;
+  const tw = ctx.measureText(rival.label).width + 16;
+  ctx.fillStyle = "#e5484d";
+  roundRect(ctx, cx - tw / 2, GROUND - 84 - bob, tw, 20, 10);
+  ctx.fill();
+  label(ctx, rival.label, cx, GROUND - 74 - bob, `900 12px ${GAME_FONT}`, "#fff", "center");
+}
+
 function drawHud(ctx, canvas, state, config) {
   // ライフ
   const heartGap = Math.min(28, 96 / Math.max(1, config.lives));
@@ -1025,6 +1165,14 @@ function drawHud(ctx, canvas, state, config) {
   ctx.fillStyle = cssVar("--brand");
   roundRect(ctx, barX, 22, Math.max(8, barWidth * progress), 8, 4);
   ctx.fill();
+  if (config.rival) {
+    const rivalX = barX + clamp(state.rivalDistance / state.course.finish, 0, 1) * barWidth;
+    ctx.fillStyle = "#e5484d";
+    ctx.beginPath();
+    ctx.arc(rivalX, 26, 7, 0, Math.PI * 2);
+    ctx.fill();
+    label(ctx, config.rival.label[0], rivalX, 27, `900 9px ${GAME_FONT}`, "#fff", "center");
+  }
   state.course.segments.forEach((segment, index) => {
     const x = barX + (segment.start / state.course.finish) * barWidth;
     const color = index === state.segmentIndex ? "#141a2b" : "#7a8192";
@@ -1073,10 +1221,15 @@ function drawResults(ctx, canvas, state, config) {
   } else {
     lines.push(`アイテム ${state.stats.items}個　${config.rareItem.label} ${state.stats.rare}個`);
   }
+  const race = state.race;
+  if (race) {
+    const diff = race.seconds.toFixed(1);
+    lines.unshift(race.won ? `🎉 ${config.rival.winReward}（${diff}秒差）` : `${diff}秒差… ${config.rival.loseMessage}`);
+  }
   lines.push("タップでもう一度");
 
-  const width = 460;
-  const height = 230;
+  const width = 480;
+  const height = race ? 262 : 230;
   const x = canvas.width / 2 - width / 2;
   const y = canvas.height / 2 - height / 2 + 10;
   ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
@@ -1087,7 +1240,7 @@ function drawResults(ctx, canvas, state, config) {
   ctx.arc(x + 76, y + 92, 48, 0, Math.PI * 2);
   ctx.fill();
   label(ctx, rank.grade, x + 76, y + 94, `900 52px ${GAME_FONT}`, "#fff", "center");
-  label(ctx, config.finishTitle, x + 146, y + 58, `900 22px ${GAME_FONT}`, "#141a2b", "left");
+  label(ctx, race ? (race.won ? config.rival.winTitle : config.rival.loseTitle) : config.finishTitle, x + 146, y + 58, `900 22px ${GAME_FONT}`, "#141a2b", "left");
   label(ctx, `称号「${rank.title}」`, x + 146, y + 94, `900 18px ${GAME_FONT}`, cssVar("--brand"), "left");
   lines.forEach((line, index) => {
     const isLast = index === lines.length - 1;
