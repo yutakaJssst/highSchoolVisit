@@ -767,6 +767,28 @@ h3 {
   font-size: 0.86rem;
 }
 
+/* 今日の授業で生徒から聞いた声 */
+.voice-card.is-new {
+  background: color-mix(in srgb, var(--gold) 14%, var(--panel));
+  border: 3px solid var(--gold);
+}
+
+.voice-card.is-new p {
+  font-size: 1.35rem;
+}
+
+.new-badge {
+  position: absolute;
+  top: -14px;
+  right: 16px;
+  padding: 4px 12px;
+  color: #3a2a00;
+  background: var(--gold);
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 900;
+}
+
 /* ---------- 行事 ---------- */
 .timeline {
   display: grid;

@@ -44,15 +44,17 @@ const siteData = {
   voices: [
     {
       initial: "食",
-      name: "公式サイトより",
+      name: "2年生の声",
       role: "食堂「あさひ」",
-      quote: "麺類も丼ものも、揚げ物も出来立て。オリジナルバーガーまであって、高津高校生の昼食を支えています。"
+      quote: "食堂のごはんが美味しい！",
+      isNew: true
     },
     {
-      initial: "放",
-      name: "公式サイトより",
-      role: "視聴覚委員会（放送）",
-      quote: "体育祭のアナウンスや文化祭の公開放送も担当。アナウンサーや声優を目指す人がたくさんいます。"
+      initial: "♪",
+      name: "2年生の声",
+      role: "軽音楽部などの部活動",
+      quote: "軽音楽部などの部活動が楽しい！",
+      isNew: true
     },
     {
       initial: "T",
@@ -220,7 +222,8 @@ function renderCards() {
   voiceGrid.innerHTML = siteData.voices
     .map(
       (voice) => `
-        <article class="voice-card">
+        <article class="voice-card${voice.isNew ? " is-new" : ""}">
+          ${voice.isNew ? '<span class="new-badge">NEW 今日の授業で聞きました</span>' : ""}
           <p>${escapeHtml(voice.quote)}</p>
           <div class="voice-meta">
             <span class="avatar">${escapeHtml(voice.initial)}</span>
