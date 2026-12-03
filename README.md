@@ -32,7 +32,8 @@
 | `player` | 主人公。`label`は頭の上の名前、`emoji`に絵文字（例：`"🐱"`）を入れるとその絵文字が走る |
 | `routeItems` | 集めるアイテムの名前 |
 | `rareItem` | 2段ジャンプでしか届かない高い所のアイテム（`label`と`points`） |
-| `powerUp` | 取るとライフが1つ回復するアイテム |
+| `powerUps` | 取るとライフが回復するアイテムのリスト（`label`・`emoji`・回復する数`heal`）。区間ごとに順番に1つ出る |
+| `invincibleItem` | 取るとしばらく無敵になるアイテム（`label`・`emoji`・`seconds`・`banner`）。区間ごとに1つ出る |
 | `lives` / `maxJumps` | ライフの数、空中で何段までジャンプできるか |
 | `fever` | 何コンボでフィーバー（無敵＋アイテムの得点2倍）になるか、何秒続くか、光る色 |
 | `segments` | 区間（駅前→通学路→校門前）。`name`・`seconds`・`speed`と、その区間の`obstacles`（`kind`は`low`＝ジャンプでこえる／`tall`＝2段ジャンプ／`air`＝空を飛ぶのでジャンプしない） |

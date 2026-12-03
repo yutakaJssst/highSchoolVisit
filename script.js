@@ -90,8 +90,15 @@ const siteData = {
     routeItems: ["学ぶ力", "自律", "実践", "積木"],
     // 2段ジャンプでしか届かない高い所のレアアイテム
     rareItem: { label: "限定オムライス", points: 100 },
-    // 取るとライフが1つ回復するアイテム
-    powerUp: { label: "お守り" },
+    // 取るとライフが回復するアイテム。区間ごとに順番に1つ出る。
+    // heal は回復するライフの数。emoji を空にすると、お守りの絵になる
+    powerUps: [
+      { label: "お守り", emoji: "", heal: 1 },
+      { label: "からあげ丼", emoji: "🍚", heal: 1 },
+      { label: "しょうゆラーメン", emoji: "🍜", heal: 2 }
+    ],
+    // 取るとしばらく無敵になるアイテム（じゃまものをはね飛ばす＆アイテムの得点2倍）。区間ごとに1つ出る
+    invincibleItem: { label: "無敵スター", emoji: "🌟", seconds: 6, banner: "無敵モード！" },
     lives: 3,
     maxJumps: 2,
     // アイテムを続けて取ると「フィーバー」：しばらく無敵＆アイテムの得点2倍
@@ -258,7 +265,8 @@ function renderGameRules() {
     `ライフ ${game.lives}`,
     game.maxJumps > 1 ? `空中で${game.maxJumps}段ジャンプ` : "ジャンプ",
     `${game.fever.combo}コンボで${game.fever.label.replace(/！$/, "")}`,
-    `${game.powerUp.label}でライフ回復`,
+    `${game.powerUps.map((p) => p.label).join("・")}でライフ回復`,
+    `${game.invincibleItem.label}で${game.invincibleItem.seconds}秒間 無敵`,
     `${game.rareItem.label}は高い所に`
   ];
   document.querySelector("[data-game-rules]").innerHTML = rules
@@ -337,6 +345,8 @@ function initGame() {
       nextItem: 40,
       itemCount: 0,
       powerUpSpawned: new Set(),
+      invincibleSpawned: new Set(),
+      feverTotal: 1,
       stats: { items: 0, rare: 0, knocked: 0 },
       cafeteria: {
         transition: 0,
@@ -555,6 +565,20 @@ function initGame() {
       state.nextItem = 42 + Math.random() * 22;
     }
 
+    if (config.invincibleItem && segmentProgress > 0.2 && !state.invincibleSpawned.has(state.segmentIndex)) {
+      state.invincibleSpawned.add(state.segmentIndex);
+      state.items.push({
+        x: canvas.width + 30,
+        y: GROUND - 120,
+        radius: 18,
+        type: "invincible",
+        label: config.invincibleItem.label,
+        emoji: config.invincibleItem.emoji,
+        taken: false,
+        missed: false
+      });
+    }
+
     if (segmentProgress > 0.5 && !state.powerUpSpawned.has(state.segmentIndex)) {
       state.powerUpSpawned.add(state.segmentIndex);
       state.items.push({
@@ -562,7 +586,7 @@ function initGame() {
         y: GROUND - 150,
         radius: 18,
         type: "power",
-        label: config.powerUp.label,
+        ...pick(config.powerUps, state.segmentIndex),
         taken: false,
         missed: false
       });
@@ -572,10 +596,19 @@ function initGame() {
   function takeItem(item) {
     item.taken = true;
     const multiplier = state.fever > 0 ? 2 : 1;
+    if (item.type === "invincible") {
+      const steps = Math.round(config.invincibleItem.seconds * 60);
+      state.fever = Math.max(state.fever, steps);
+      state.feverTotal = state.fever;
+      state.banner = { text: config.invincibleItem.banner, steps: 90 };
+      popup(item, "無敵！");
+      return;
+    }
     if (item.type === "power") {
       if (state.lives < config.lives) {
-        state.lives += 1;
-        popup(item, "ライフ +1");
+        const healed = Math.min(item.heal || 1, config.lives - state.lives);
+        state.lives += healed;
+        popup(item, `ライフ +${healed}`);
       } else {
         const bonus = 50 * (state.fever > 0 ? 2 : 1);
         addScore(bonus);
@@ -592,6 +625,7 @@ function initGame() {
     popup(item, `+${points}`);
     if (state.fever === 0 && state.combo >= config.fever.combo) {
       state.fever = Math.round(config.fever.seconds * 60);
+      state.feverTotal = state.fever;
       state.banner = { text: config.fever.label, steps: 90 };
     }
   }
@@ -848,7 +882,9 @@ function drawRoad(ctx, canvas, state) {
 function drawItem(ctx, item, step) {
   const bob = Math.sin(step / 10 + item.x / 50) * 3;
   const y = item.y + bob;
-  if (item.type === "power") {
+  if ((item.type === "power" || item.type === "invincible") && item.emoji) {
+    label(ctx, item.emoji, item.x, y + 2, `28px ${GAME_FONT}`, "#141a2b", "center");
+  } else if (item.type === "power") {
     // お守り
     ctx.fillStyle = "#e5484d";
     roundRect(ctx, item.x - 14, y - 18, 28, 36, 6);
@@ -1000,7 +1036,7 @@ function drawHud(ctx, canvas, state, config) {
   const rightX = canvas.width - 24;
   if (state.fever > 0) {
     label(ctx, "FEVER", rightX, 28, `900 18px ${GAME_FONT}`, cssVar("--brand"), "right");
-    const ratio = state.fever / (config.fever.seconds * 60);
+    const ratio = clamp(state.fever / state.feverTotal, 0, 1);
     ctx.fillStyle = "rgba(20, 26, 43, 0.12)";
     roundRect(ctx, rightX - 110, 40, 110, 8, 4);
     ctx.fill();
